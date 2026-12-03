@@ -30,3 +30,8 @@ export {
 export { CANVAS, FX, type Color, type Px } from "./pixels";
 export { framePixels, loopFrames, loopLength, renderFrame, runsPath, type Frame, type FrameOptions, type LoopOptions } from "./render";
 export { animatedGif, animatedSvg, download, framePng, framesZip, frameSvg, lottie, spriteSheetPng, zip } from "./export";
+// The smooth (vector) mascot, for mobile apps. Same looks, moods and moves.
+export { SmoothAcorn, type SmoothAcornProps } from "./smooth/SmoothAcorn";
+export { smoothPose, blendPose, loopSeconds, ease, type SPose, type SEye, type SMouth, type SExtra } from "./smooth/motion";
+export { drawSmooth, shapeSvg, SMOOTH_CANVAS } from "./smooth/draw";
+export { smoothFrame, smoothLoop, smoothSvg, smoothAnimatedSvg, smoothFramesZip, smoothPng, smoothSpriteSheet, smoothLottie, type SmoothFrame } from "./smooth/export";

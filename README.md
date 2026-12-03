@@ -1,6 +1,6 @@
-# Wiora pixel mascot
+# Wiora mascot
 
-A small pixel character for apps and bots. It is drawn entirely in code as SVG, with no image files. It has:
+A small character for apps and bots, in two styles: **pixel** and **smooth** (vector, made for mobile apps). Both are drawn entirely in code as SVG, with no image files, and share the same looks, moods and moves. It has:
 
 - **16,320 looks**, built from 8 body shapes, 17 things on top, 24 colour sets and 5 face patterns
 - **14 moods** (how the face looks)
@@ -8,7 +8,7 @@ A small pixel character for apps and bots. It is drawn entirely in code as SVG, 
 
 Every look works with every mood and every move.
 
-This repo holds the mascot component and a demo page that shows all of it.
+This repo holds both components and a demo page that shows all of it. The **Pixel / Smooth** switch at the top of the page swaps every mascot on the page (it is remembered in the browser).
 
 ## Run it
 
@@ -41,6 +41,12 @@ Use the **Current look** id shown next to the tabs to save a look you like.
 | `src/mascot/pixels.ts` | The pixel parts: effect colours, eyes, mouths, feet, arms and effects (Z's, hearts, laptop...). |
 | `src/mascot/index.ts` | Everything you import from outside. |
 | `src/mascot/mascot.test.ts`, `src/mascot/export.test.ts` | Tests. |
+| `src/mascot/smooth/geom.ts` | Smooth: a small vector toolkit (bezier contours stored the Lottie way, matrices, ellipses, rounded rects, hearts, stars). |
+| `src/mascot/smooth/motion.ts` | Smooth: moods and moves as functions of time in seconds, easing, loop lengths, blending between poses. |
+| `src/mascot/smooth/draw.ts` | Smooth: draws a pose as shapes. Body shapes, toppers, face, arms, feet and effects. |
+| `src/mascot/smooth/SmoothAcorn.tsx` | Smooth: the React component. |
+| `src/mascot/smooth/export.ts` | Smooth: SVG, PNG, animated SVG, frame zip, sprite sheet and Lottie. |
+| `src/mascot/smooth/smooth.test.ts` | Smooth: tests. |
 | `src/gallery/Gallery.tsx` | The demo page. |
 | `src/gallery/ExportPanel.tsx` | The download panel: hold a pose, step frames, pick a format. |
 
@@ -244,6 +250,45 @@ Every pixel has a one-letter colour key.
 | `sleep` | Sleeping | Eyes shut, Z's float up. |
 
 A move can change the face. For example, `ponder` sets its own mouth and `typing` lowers the lids. Anything a move leaves alone comes from the mood.
+
+## Smooth version (for mobile apps)
+
+The smooth mascot is a vector redraw of the same character: same shapes, toppers, colour sets, patterns, face, moods and moves, with rounded shapes, soft shading and smooth motion at up to 60 frames a second. The pixel version is unchanged.
+
+```tsx
+import { SmoothAcorn, parseLookId } from "./mascot";
+
+<SmoothAcorn />
+<SmoothAcorn mood="love" action="wave" size={200} />
+<SmoothAcorn look={parseLookId("drop.bunny.lilac.spots")!} action="dance" />
+<SmoothAcorn action="typing" time={4.7} />        // hold one moment
+```
+
+| Prop | Type | Default | What it does |
+|---|---|---|---|
+| `look`, `mood`, `action`, `facing`, `className` | | | Same as the pixel `Acorn`. |
+| `size` | `number` | `104` | Width in CSS pixels. Any size works, it is vector. |
+| `interactive` | `boolean` | `true` | Eyes follow the pointer or finger. A tap or click plays a jump. |
+| `time` | `number` | | Hold this moment, in seconds from the start of the move. Stops the clock, blinks and tracking. |
+| `fps` | `number` | `60` | Frames a second. The demo uses 30 for small tiles. |
+
+**Drawing.** The canvas is 260 x 220, ten units per pixel of the pixel version, so both line up. Body centre is x 130, feet rest on y 203, eyes at x 100 and 160 on y 160, mouth at y 181. Each shape is outlined in the skin's `o` colour (skins with `flat` have no outline). The outline sits under the fill (`paint-order="stroke"`), so stroke widths in the code are twice what you see. The body is drawn twice: the full shape in the shade colour `b`, then a slightly smaller copy in `B` shifted up and left, which leaves a soft shade on the lower right. A `k` highlight sits top left.
+
+**Motion.** Based on the ideas in the agentiquette guide (agentiquette.dev): each move is a short story with beats (wind up, act, settle), few parts move at once, and the eyes, face and topper track together. The guide gives no exact numbers, so these timings are our own:
+
+- **Tracking:** in Idle the eyes follow the pointer, with a dead zone of 8% of the reach so small moves do nothing, eased toward the target (about 10 per second). For depth, the eyes move up to 5 units, the face 3 and the topper 1.5.
+- **Blinks:** every 2.5 to 5.5 seconds; close in 70 ms, hold 40 ms, open in 130 ms; one in five is a double blink.
+- **Breathing:** Idle grows about 1% taller every 3.2 seconds.
+- **Squash and stretch:** height changes keep the volume (width grows when height shrinks), around the feet.
+- **Changes:** a new mood or move starts from its first beat and blends out of the old pose over 280 ms.
+- **Tap:** plays a jump (crouch, launch, hang, land with a wobble) on top of the current move.
+- **Loops:** every move loops in whole cycles of at least 4 seconds (walk 0.8 s steps, wave 4 s, typing 6 s, ponder 4.6 s).
+- **Reduced motion:** holds still and only blinks.
+- Off-screen mascots stop animating, and all mascots share one animation clock.
+
+**Downloads.** With **Smooth** picked, the Download panel saves smooth files: SVG, copied SVG and PNG (260 to 4160 px wide) for one moment, and Lottie JSON, animated SVG, a zip of SVG frames or a sprite sheet for the loop, at 15, 24, 30 or 60 frames a second. **Lottie is the one to use in mobile apps** (lottie-ios, lottie-android, lottie-react-native, Flutter's lottie package). It has one vector layer per frame, so a 4 second loop at 30 fps is about 2 MB; 15 fps halves that. There is no GIF for the smooth style, because its soft edges do not suit GIF's on or off transparency.
+
+To change it: body outlines are in `BODIES` and toppers in `tops()` in `draw.ts`; moods and moves are in `MOODS` and `ACTIONS` in `motion.ts` (each returns any of the `SPose` fields for time `t`). Add a new move to both `ACTIONS` and `CYCLE`, and to the pixel version, since they share the ids.
 
 ## Download it
 

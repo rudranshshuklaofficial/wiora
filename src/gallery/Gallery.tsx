@@ -1,7 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { Acorn } from "../mascot/Acorn";
-import { ExportPanel, type ExportTarget } from "./ExportPanel";
+import { Acorn, type AcornProps } from "../mascot/Acorn";
+import { SmoothAcorn } from "../mascot/smooth/SmoothAcorn";
+import { ExportPanel, type ExportTarget, type MascotStyle } from "./ExportPanel";
+
+const StyleContext = createContext<MascotStyle>("pixel");
+
+/** Draws the pixel or the smooth mascot, whichever is picked at the top of the page. */
+function Mascot(props: AcornProps) {
+  const style = useContext(StyleContext);
+  if (style === "pixel") return <Acorn {...props} />;
+  const { frame, ...rest } = props;
+  return <SmoothAcorn {...rest} time={frame === undefined ? undefined : frame / 10} fps={(props.size ?? 104) >= 156 ? 60 : 30} />;
+}
 import { ACORN_ACTIONS, ACORN_MOODS, type AcornAction, type AcornMood } from "../mascot/poses";
 import {
   DEFAULT_LOOK,
@@ -46,7 +57,7 @@ function Track({ look, action, mood, size, speed, height }: { look: AcornLook; a
           transition={{ duration: max / speed, ease: "linear" }}
           onAnimationComplete={() => setDir((d) => (d > 0 ? -1 : 1))}
         >
-          <Acorn look={look} mood={mood} action={action} size={size} interactive={false} facing={dir > 0 ? "right" : "left"} />
+          <Mascot look={look} mood={mood} action={action} size={size} interactive={false} facing={dir > 0 ? "right" : "left"} />
         </motion.div>
       )}
     </div>
@@ -185,6 +196,11 @@ export function Gallery() {
   const [shown, setShown] = useState(PAGE);
   const [dark, setDark] = useState(false);
   const [exporting, setExporting] = useState<ExportTarget | null>(null);
+  const [style, setStyle] = useState<MascotStyle>(() => (localStorage.getItem("wiora-style") === "smooth" ? "smooth" : "pixel"));
+  const pickStyle = (v: MascotStyle) => {
+    setStyle(v);
+    localStorage.setItem("wiora-style", v);
+  };
   const exp = (title: string, l: AcornLook, m: AcornMood, action: AcornAction = "idle") => () => setExporting({ title, look: l, mood: m, action });
   const select = `rounded-lg border px-2 py-1.5 text-sm ${dark ? "border-white/15 bg-neutral-900" : "border-black/15 bg-white"}`;
   const set = (part: Partial<AcornLook>) => setLook((l) => ({ ...l, ...part }));
@@ -200,16 +216,35 @@ export function Gallery() {
   const same = (a: AcornLook) => lookId(a) === lookId(look);
 
   return (
+    <StyleContext.Provider value={style}>
     <div className={`min-h-screen ${dark ? "bg-[#1b1a18] text-neutral-100" : "bg-[#f6f4ef] text-neutral-900"}`}>
       <div className="mx-auto max-w-6xl px-6 py-10">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold" style={{ color: "inherit" }}>The pixel mascot</h1>
+            <h1 className="text-3xl font-bold" style={{ color: "inherit" }}>{style === "smooth" ? "The smooth mascot" : "The pixel mascot"}</h1>
             <p className="mt-1 text-sm opacity-60">
               {(LOOK_COUNT + looksWith(ALT_SKIN_IDS)).toLocaleString()} looks, {ACORN_MOODS.length} moods and {ACORN_ACTIONS.length} moves. Click a mascot to make it jump.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-sm">
+            <div role="radiogroup" aria-label="Style" className={`inline-flex rounded-xl border p-1 ${dark ? "border-white/10" : "border-black/10 bg-white"}`}>
+              {(
+                [
+                  ["pixel", "Pixel"],
+                  ["smooth", "Smooth"],
+                ] as const
+              ).map(([id, text]) => (
+                <button
+                  key={id}
+                  role="radio"
+                  aria-checked={style === id}
+                  onClick={() => pickStyle(id)}
+                  className={`rounded-lg px-3 py-1 text-sm font-medium ${style === id ? "bg-[#3e5aa2] text-white" : "opacity-70 hover:opacity-100"}`}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
             <label className="flex items-center gap-2">
               Mood
               <select className={select} value={mood} onChange={(e) => setMood(e.target.value as AcornMood)}>
@@ -262,7 +297,7 @@ export function Gallery() {
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 {ACORN_ACTIONS.map((a) => (
                   <Card key={a.id} title={a.label} hint={a.hint} dark={dark} onExport={exp(a.label, look, mood, a.id)}>
-                    <Acorn look={look} mood={mood} action={a.id} size={156} />
+                    <Mascot look={look} mood={mood} action={a.id} size={156} />
                   </Card>
                 ))}
               </div>
@@ -272,7 +307,7 @@ export function Gallery() {
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 {ACORN_MOODS.map((m) => (
                   <Card key={m.id} title={m.label} dark={dark} onExport={exp(m.label, look, m.id)}>
-                    <Acorn look={look} mood={m.id} size={156} />
+                    <Mascot look={look} mood={m.id} size={156} />
                   </Card>
                 ))}
               </div>
@@ -282,7 +317,7 @@ export function Gallery() {
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 {COMBOS.map((c) => (
                   <Card key={c.title} title={c.title} hint={`${c.mood} + ${c.action}`} dark={dark} onExport={exp(c.title, look, c.mood, c.action)}>
-                    <Acorn look={look} mood={c.mood} action={c.action} size={156} />
+                    <Mascot look={look} mood={c.mood} action={c.action} size={156} />
                   </Card>
                 ))}
               </div>
@@ -292,7 +327,7 @@ export function Gallery() {
               <div className="flex flex-wrap items-end gap-8">
                 {SIZES.map((s) => (
                   <div key={s} className="flex flex-col items-center gap-2">
-                    <Acorn look={look} mood={mood} size={s} interactive={s >= 78} />
+                    <Mascot look={look} mood={mood} size={s} interactive={s >= 78} />
                     <span className="text-xs opacity-60">{s}px</span>
                   </div>
                 ))}
@@ -307,7 +342,7 @@ export function Gallery() {
               <div className={`grid gap-6 rounded-2xl border p-5 md:grid-cols-[300px_1fr] ${dark ? "border-white/10 bg-white/[0.04]" : "border-black/10 bg-white"}`}>
                 <div className="flex flex-col items-center gap-3">
                   <div className="flex h-[240px] items-end">
-                    <Acorn look={look} mood={mood} action={previewAction} size={260} />
+                    <Mascot look={look} mood={mood} action={previewAction} size={260} />
                   </div>
                   <select className={select} value={previewAction} onChange={(e) => setPreviewAction(e.target.value as AcornAction)}>
                     {ACORN_ACTIONS.map((a) => (
@@ -342,7 +377,7 @@ export function Gallery() {
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-8">
                 {SHAPE_IDS.map((id) => (
                   <Card key={id} small title={SHAPES[id].label} dark={dark} picked={look.shape === id} onPick={() => set({ shape: id })} onExport={exp(SHAPES[id].label, { ...look, shape: id }, mood)}>
-                    <Acorn look={{ ...look, shape: id }} mood={mood} size={104} interactive={false} />
+                    <Mascot look={{ ...look, shape: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
               </div>
@@ -352,7 +387,7 @@ export function Gallery() {
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
                 {TOP_IDS.map((id) => (
                   <Card key={id} small title={TOPS[id].label} dark={dark} picked={look.top === id} onPick={() => set({ top: id })} onExport={exp(TOPS[id].label, { ...look, top: id }, mood)}>
-                    <Acorn look={{ ...look, top: id }} mood={mood} size={104} interactive={false} />
+                    <Mascot look={{ ...look, top: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
               </div>
@@ -362,7 +397,7 @@ export function Gallery() {
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-7">
                 {skinIds.map((id) => (
                   <Card key={id} small title={SKINS[id].label} dark={dark} picked={look.skin === id} onPick={() => set({ skin: id })} onExport={exp(SKINS[id].label, { ...look, skin: id }, mood)}>
-                    <Acorn look={{ ...look, skin: id }} mood={mood} size={104} interactive={false} />
+                    <Mascot look={{ ...look, skin: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
               </div>
@@ -372,7 +407,7 @@ export function Gallery() {
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
                 {PATTERN_IDS.map((id) => (
                   <Card key={id} small title={PATTERNS[id].label} dark={dark} picked={look.pattern === id} onPick={() => set({ pattern: id })} onExport={exp(PATTERNS[id].label, { ...look, pattern: id }, mood)}>
-                    <Acorn look={{ ...look, pattern: id }} mood={mood} size={104} interactive={false} />
+                    <Mascot look={{ ...look, pattern: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
               </div>
@@ -393,7 +428,7 @@ export function Gallery() {
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-8">
                 {mix.map((l, i) => (
                   <Card key={`${seed}-${i}`} small title={`${SHAPES[l.shape].label} ${TOPS[l.top].label.toLowerCase()}`} hint={SKINS[l.skin].label} dark={dark} picked={same(l)} onPick={() => setLook(l)} onExport={exp(`${SHAPES[l.shape].label} ${TOPS[l.top].label.toLowerCase()}`, l, mood)}>
-                    <Acorn look={l} mood={mood} size={104} interactive={false} />
+                    <Mascot look={l} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
               </div>
@@ -407,7 +442,8 @@ export function Gallery() {
           </>
         )}
       </div>
-      {exporting && <ExportPanel target={exporting} dark={dark} onClose={() => setExporting(null)} />}
+      {exporting && <ExportPanel target={exporting} dark={dark} style={style} onClose={() => setExporting(null)} />}
     </div>
+    </StyleContext.Provider>
   );
 }

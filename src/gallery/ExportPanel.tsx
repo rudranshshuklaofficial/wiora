@@ -1,9 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CANVAS } from "../mascot/pixels";
 import { lookId, type AcornLook } from "../mascot/looks";
 import { ACORN_ACTIONS, ACORN_MOODS, type AcornAction, type AcornMood } from "../mascot/poses";
 import { loopFrames, runsPath, type Frame } from "../mascot/render";
 import { animatedGif, animatedSvg, download, framePng, framesZip, frameSvg, lottie, spriteSheetPng } from "../mascot/export";
+import { toD } from "../mascot/smooth/geom";
+import { SMOOTH_CANVAS } from "../mascot/smooth/draw";
+import {
+  smoothAnimatedSvg,
+  smoothFramesZip,
+  smoothLoop,
+  smoothLottie,
+  smoothPng,
+  smoothSpriteSheet,
+  smoothSvg,
+  type SmoothFrame,
+} from "../mascot/smooth/export";
+
+export type MascotStyle = "pixel" | "smooth";
 
 export interface ExportTarget {
   look: AcornLook;
@@ -12,10 +26,24 @@ export interface ExportTarget {
   title: string;
 }
 
-const FPS = 10;
-const SCALES = [4, 8, 16, 32, 64];
+interface Format {
+  label: string;
+  hint: string;
+  run: () => unknown;
+  done?: string;
+}
 
-function FrameView({ frame, size }: { frame: Frame; size: number }) {
+interface Exporter {
+  fps: number;
+  count: number;
+  view: (i: number, size: number) => ReactNode;
+  sizes: { value: number; label: string }[];
+  sizeLabel: string;
+  still: (i: number, size: number, base: string) => Format[];
+  anim: (size: number, base: string) => Format[];
+}
+
+function PixelView({ frame, size }: { frame: Frame; size: number }) {
   return (
     <svg width={size} height={(size * CANVAS.h) / CANVAS.w} viewBox={`0 0 ${CANVAS.w} ${CANVAS.h}`} shapeRendering="crispEdges">
       {frame.map(({ color, runs }) => (
@@ -25,28 +53,117 @@ function FrameView({ frame, size }: { frame: Frame; size: number }) {
   );
 }
 
+function SmoothView({ frame, size }: { frame: SmoothFrame; size: number }) {
+  return (
+    <svg width={size} height={(size * SMOOTH_CANVAS.h) / SMOOTH_CANVAS.w} viewBox={`0 0 ${SMOOTH_CANVAS.w} ${SMOOTH_CANVAS.h}`}>
+      {frame.map((s, k) => (
+        <path
+          key={k}
+          d={toD(s.c)}
+          fill={s.fill ?? "none"}
+          stroke={s.stroke}
+          strokeWidth={s.stroke ? s.width : undefined}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          paintOrder="stroke"
+          opacity={s.opacity}
+        />
+      ))}
+    </svg>
+  );
+}
+
+function pixelExporter(frames: Frame[]): Exporter {
+  const n = frames.length;
+  const px = (s: number) => `${CANVAS.w * s} x ${CANVAS.h * s}`;
+  return {
+    fps: 10,
+    count: n,
+    view: (i, size) => <PixelView frame={frames[i]!} size={size} />,
+    sizeLabel: "Size for PNG and GIF",
+    sizes: [4, 8, 16, 32, 64].map((s) => ({ value: s, label: `${s}x (${px(s)} px)` })),
+    still: (i, scale, base) => [
+      { label: "SVG", hint: "Vector, sharp at any size", run: () => download(frameSvg(frames[i]!, scale), `${base}_f${i}.svg`) },
+      { label: "Copy SVG", hint: "Paste straight into Figma", run: () => navigator.clipboard.writeText(frameSvg(frames[i]!, scale)), done: "SVG copied. Paste it into Figma." },
+      { label: "PNG", hint: `${px(scale)} px, transparent`, run: async () => download(await framePng(frames[i]!, scale), `${base}_f${i}@${scale}x.png`) },
+    ],
+    anim: (scale, base) => {
+      // GIF and sprite sheets get big fast, so they stop at sizes apps and browsers handle well.
+      const gif = Math.min(scale, 16);
+      const sheet = Math.max(1, Math.min(scale, Math.floor(32000 / (CANVAS.w * n)), Math.floor(Math.sqrt(16e6 / (CANVAS.w * CANVAS.h * n)))));
+      return [
+        { label: "Lottie JSON", hint: "For iOS, Android, React Native and the web. Figma with a Lottie plugin.", run: () => download(JSON.stringify(lottie(frames, base, 10, scale)), `${base}.json`, "application/json") },
+        { label: "GIF", hint: `Plays in Figma, Slack and docs. ${px(gif)} px.`, run: () => download(animatedGif(frames, 10, gif), `${base}@${gif}x.gif`) },
+        { label: "Animated SVG", hint: "One vector file that plays in browsers and web apps", run: () => download(animatedSvg(frames, 10, scale), `${base}_animated.svg`) },
+        { label: "All frames as SVG (zip)", hint: "One vector file per frame, for Figma Smart Animate", run: () => download(framesZip(frames, base, scale), `${base}_frames.zip`) },
+        {
+          label: "Sprite sheet PNG",
+          hint: `${n} frames in one row, each ${px(sheet)} px. For games and native apps.`,
+          run: async () => download(await spriteSheetPng(frames, sheet), `${base}_sheet_${n}f_${CANVAS.w * sheet}x${CANVAS.h * sheet}.png`),
+        },
+      ];
+    },
+  };
+}
+
+function smoothExporter(frames: SmoothFrame[], fps: number): Exporter {
+  const n = frames.length;
+  const dims = (w: number) => `${w} x ${Math.round((w * SMOOTH_CANVAS.h) / SMOOTH_CANVAS.w)}`;
+  return {
+    fps,
+    count: n,
+    view: (i, size) => <SmoothView frame={frames[i]!} size={size} />,
+    sizeLabel: "Size",
+    sizes: [260, 520, 1040, 2080, 4160].map((w) => ({ value: w, label: `${dims(w)} px` })),
+    still: (i, w, base) => [
+      { label: "SVG", hint: "Vector, sharp at any size", run: () => download(smoothSvg(frames[i]!, w), `${base}_f${i}.svg`) },
+      { label: "Copy SVG", hint: "Paste straight into Figma", run: () => navigator.clipboard.writeText(smoothSvg(frames[i]!, w)), done: "SVG copied. Paste it into Figma." },
+      { label: "PNG", hint: `${dims(w)} px, transparent`, run: async () => download(await smoothPng(frames[i]!, w), `${base}_f${i}_${w}w.png`) },
+    ],
+    anim: (w, base) => {
+      const sheetW = Math.max(52, Math.min(w, Math.floor(32000 / n)));
+      return [
+        { label: "Lottie JSON", hint: `Best for mobile apps: iOS, Android, React Native, Flutter. ${fps} fps, vector.`, run: () => download(JSON.stringify(smoothLottie(frames, base, fps, w)), `${base}.json`, "application/json") },
+        { label: "Animated SVG", hint: "One vector file that plays in browsers and web apps", run: () => download(smoothAnimatedSvg(frames, fps, w), `${base}_animated.svg`) },
+        { label: "All frames as SVG (zip)", hint: "One vector file per frame, for Figma Smart Animate", run: () => download(smoothFramesZip(frames, base, w), `${base}_frames.zip`) },
+        {
+          label: "Sprite sheet PNG",
+          hint: `${n} frames in one row, each ${dims(sheetW)} px. For games and native apps.`,
+          run: async () => download(await smoothSpriteSheet(frames, sheetW), `${base}_sheet_${n}f_${sheetW}w.png`),
+        },
+      ];
+    },
+  };
+}
+
 /** Hold a pose, step through frames and download stills or the whole animation. */
-export function ExportPanel({ target, dark, onClose }: { target: ExportTarget; dark: boolean; onClose: () => void }) {
+export function ExportPanel({ target, dark, style, onClose }: { target: ExportTarget; dark: boolean; style: MascotStyle; onClose: () => void }) {
   const [mood, setMood] = useState(target.mood);
   const [action, setAction] = useState(target.action);
   const [facing, setFacing] = useState<"right" | "left">("right");
   const [blink, setBlink] = useState(true);
-  const [scale, setScale] = useState(16);
+  const [size, setSize] = useState(style === "pixel" ? 16 : 1040);
+  const [smoothFps, setSmoothFps] = useState(30);
   const [playing, setPlaying] = useState(true);
   const [t, setT] = useState(0);
   const [note, setNote] = useState("");
   const { look } = target;
 
-  const frames = useMemo(() => loopFrames(look, mood, action, { facing, blink }), [look, mood, action, facing, blink]);
-  const n = frames.length;
+  const ex = useMemo(
+    () =>
+      style === "pixel"
+        ? pixelExporter(loopFrames(look, mood, action, { facing, blink }))
+        : smoothExporter(smoothLoop(look, mood, action, { facing, blink, fps: smoothFps }), smoothFps),
+    [style, look, mood, action, facing, blink, smoothFps],
+  );
+  const n = ex.count;
   const i = ((t % n) + n) % n;
-  const frame = frames[i]!;
 
   useEffect(() => {
     if (!playing) return;
-    const id = setInterval(() => setT((x) => x + 1), 1000 / FPS);
+    const id = setInterval(() => setT((x) => x + 1), 1000 / ex.fps);
     return () => clearInterval(id);
-  }, [playing]);
+  }, [playing, ex.fps]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -73,34 +190,43 @@ export function ExportPanel({ target, dark, onClose }: { target: ExportTarget; d
     setPlaying(false);
     setT((x) => x + d);
   };
-  // GIF and sprite sheets get big fast, so they stop at sizes apps and browsers handle well.
-  const gifScale = Math.min(scale, 16);
-  // Browsers cap a canvas near 32,000 px wide and about 16 million pixels in all.
-  const sheetScale = Math.max(1, Math.min(scale, Math.floor(32000 / (CANVAS.w * n)), Math.floor(Math.sqrt(16e6 / (CANVAS.w * CANVAS.h * n)))));
 
-  const base = `wiora_${lookId(look).replace(/\./g, "-")}_${mood}_${action}${facing === "left" ? "_left" : ""}`;
-  const px = (s: number) => `${CANVAS.w * s} x ${CANVAS.h * s}`;
+  const base = `wiora_${style === "smooth" ? "smooth_" : ""}${lookId(look).replace(/\./g, "-")}_${mood}_${action}${facing === "left" ? "_left" : ""}`;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flash = (msg: string) => {
     setNote(msg);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setNote(""), 2500);
   };
-  const run = async (label: string, job: () => unknown, done = `${label} saved`) => {
+  const run = async (f: Format) => {
+    setNote(`Making ${f.label}...`);
+    clearTimeout(timer.current);
     try {
-      await job();
-      flash(done);
+      await f.run();
+      flash(f.done ?? `${f.label} saved`);
     } catch (e) {
-      flash(`Could not make ${label}: ${(e as Error).message}`);
+      flash(`Could not make ${f.label}: ${(e as Error).message}`);
     }
   };
 
   const panel = dark ? "border-white/10 bg-[#24231f] text-neutral-100" : "border-black/10 bg-[#fbfaf7] text-neutral-900";
   const field = `rounded-lg border px-2 py-1.5 text-sm ${dark ? "border-white/15 bg-neutral-900" : "border-black/15 bg-white"}`;
   const btn = `rounded-lg border px-3 py-2 text-left text-sm ${dark ? "border-white/15 hover:border-white/40" : "border-black/15 bg-white hover:border-black/40"}`;
+  const label = "text-xs font-semibold uppercase tracking-wide opacity-50";
   const checker = dark
     ? "repeating-conic-gradient(#2d2c28 0% 25%, #252420 0% 50%) 0 0 / 20px 20px"
     : "repeating-conic-gradient(#ece9e2 0% 25%, #f7f5f0 0% 50%) 0 0 / 20px 20px";
+  // A plain function, not a component, so the buttons are not rebuilt on every frame.
+  const buttons = (list: Format[], cols: string) => (
+    <div className={`grid grid-cols-1 gap-2 ${cols}`}>
+      {list.map((f) => (
+        <button key={f.label} className={btn} onClick={() => run(f)}>
+          <div className="font-medium">{f.label}</div>
+          <div className="text-xs opacity-60">{f.hint}</div>
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
@@ -112,7 +238,9 @@ export function ExportPanel({ target, dark, onClose }: { target: ExportTarget; d
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-bold" style={{ color: "inherit" }}>Download: {target.title}</h2>
+            <h2 className="text-lg font-bold" style={{ color: "inherit" }}>
+              Download: {target.title} <span className="text-sm font-normal opacity-60">({style === "pixel" ? "pixel" : "smooth"})</span>
+            </h2>
             <p className="text-xs opacity-60">
               <code>{lookId(look)}</code>. Space plays or holds, arrows step a frame, Esc closes.
             </p>
@@ -125,7 +253,7 @@ export function ExportPanel({ target, dark, onClose }: { target: ExportTarget; d
         <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-[340px_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-3">
             <div className="flex h-[290px] items-center justify-center rounded-xl" style={{ background: checker }}>
-              <FrameView frame={frame} size={Math.min(312, typeof window === "undefined" ? 312 : window.innerWidth - 96)} />
+              {ex.view(i, Math.min(312, typeof window === "undefined" ? 312 : window.innerWidth - 96))}
             </div>
             <div className="flex items-center gap-2">
               <button className={`${btn} !py-1.5`} onClick={() => step(-1)} aria-label="Previous frame">
@@ -153,14 +281,14 @@ export function ExportPanel({ target, dark, onClose }: { target: ExportTarget; d
               aria-label="Frame"
             />
             <div className="text-center text-xs opacity-60">
-              Frame {i + 1} of {n}. The loop is {(n / FPS).toFixed(1)} seconds at {FPS} frames a second.
+              Frame {i + 1} of {n}. The loop is {(n / ex.fps).toFixed(1)} seconds at {ex.fps} frames a second.
             </div>
           </div>
 
           <div className="flex min-w-0 flex-col gap-4">
             <div className="grid grid-cols-2 gap-3 text-sm">
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-semibold uppercase tracking-wide opacity-50">Mood</span>
+                <span className={label}>Mood</span>
                 <select className={field} value={mood} onChange={(e) => setMood(e.target.value as AcornMood)}>
                   {ACORN_MOODS.map((m) => (
                     <option key={m.id} value={m.id}>{m.label}</option>
@@ -168,7 +296,7 @@ export function ExportPanel({ target, dark, onClose }: { target: ExportTarget; d
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-semibold uppercase tracking-wide opacity-50">Move</span>
+                <span className={label}>Move</span>
                 <select
                   className={field}
                   value={action}
@@ -183,79 +311,50 @@ export function ExportPanel({ target, dark, onClose }: { target: ExportTarget; d
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-semibold uppercase tracking-wide opacity-50">Faces</span>
+                <span className={label}>Faces</span>
                 <select className={field} value={facing} onChange={(e) => setFacing(e.target.value as "left" | "right")}>
                   <option value="right">Right</option>
                   <option value="left">Left</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs font-semibold uppercase tracking-wide opacity-50">Size for PNG and GIF</span>
-                <select className={field} value={scale} onChange={(e) => setScale(Number(e.target.value))}>
-                  {SCALES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}x ({px(s)} px)
-                    </option>
+                <span className={label}>{ex.sizeLabel}</span>
+                <select className={field} value={size} onChange={(e) => setSize(Number(e.target.value))}>
+                  {ex.sizes.map((s) => (
+                    <option key={s.value} value={s.value}>{s.label}</option>
                   ))}
                 </select>
               </label>
+              {style === "smooth" && (
+                <label className="flex flex-col gap-1">
+                  <span className={label}>Frames a second</span>
+                  <select
+                    className={field}
+                    value={smoothFps}
+                    onChange={(e) => {
+                      setSmoothFps(Number(e.target.value));
+                      setT(0);
+                    }}
+                  >
+                    {[15, 24, 30, 60].map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="col-span-2 flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={blink} onChange={(e) => setBlink(e.target.checked)} />
-                Blink once in the loop (makes short loops at least 4 seconds)
+                Blink once in the loop
               </label>
             </div>
 
             <div>
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-50">This frame ({i + 1})</div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <button className={btn} onClick={() => run("SVG", () => download(frameSvg(frame, scale), `${base}_f${i}.svg`))}>
-                  <div className="font-medium">SVG</div>
-                  <div className="text-xs opacity-60">Vector, sharp at any size</div>
-                </button>
-                <button
-                  className={btn}
-                  onClick={() => run("SVG", () => navigator.clipboard.writeText(frameSvg(frame, scale)), "SVG copied. Paste it into Figma.")}
-                >
-                  <div className="font-medium">Copy SVG</div>
-                  <div className="text-xs opacity-60">Paste straight into Figma</div>
-                </button>
-                <button className={btn} onClick={() => run("PNG", async () => download(await framePng(frame, scale), `${base}_f${i}@${scale}x.png`))}>
-                  <div className="font-medium">PNG</div>
-                  <div className="text-xs opacity-60">{px(scale)} px, transparent</div>
-                </button>
-              </div>
+              <div className={`mb-2 ${label}`}>This frame ({i + 1})</div>
+              {buttons(ex.still(i, size, base), "sm:grid-cols-3")}
             </div>
-
             <div>
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-50">Full animation ({n} frames)</div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <button
-                  className={btn}
-                  onClick={() => run("Lottie", () => download(JSON.stringify(lottie(frames, base, FPS, scale)), `${base}.json`, "application/json"))}
-                >
-                  <div className="font-medium">Lottie JSON</div>
-                  <div className="text-xs opacity-60">For iOS, Android, React Native and the web. Figma with a Lottie plugin.</div>
-                </button>
-                <button className={btn} onClick={() => run("GIF", () => download(animatedGif(frames, FPS, gifScale), `${base}@${gifScale}x.gif`))}>
-                  <div className="font-medium">GIF</div>
-                  <div className="text-xs opacity-60">Plays in Figma, Slack and docs. {px(gifScale)} px.</div>
-                </button>
-                <button className={btn} onClick={() => run("Animated SVG", () => download(animatedSvg(frames, FPS, scale), `${base}_animated.svg`))}>
-                  <div className="font-medium">Animated SVG</div>
-                  <div className="text-xs opacity-60">One vector file that plays in browsers and web apps</div>
-                </button>
-                <button className={btn} onClick={() => run("Frames", () => download(framesZip(frames, base, scale), `${base}_frames.zip`))}>
-                  <div className="font-medium">All frames as SVG (zip)</div>
-                  <div className="text-xs opacity-60">One vector file per frame, for Figma Smart Animate</div>
-                </button>
-                <button
-                  className={btn}
-                  onClick={() => run("Sprite sheet", async () => download(await spriteSheetPng(frames, sheetScale), `${base}_sheet_${n}f_${CANVAS.w * sheetScale}x${CANVAS.h * sheetScale}.png`))}
-                >
-                  <div className="font-medium">Sprite sheet PNG</div>
-                  <div className="text-xs opacity-60">{n} frames in one row, each {px(sheetScale)} px. For games and native apps.</div>
-                </button>
-              </div>
+              <div className={`mb-2 ${label}`}>Full animation ({n} frames)</div>
+              {buttons(ex.anim(size, base), "sm:grid-cols-2")}
             </div>
             <div className="h-5 text-sm opacity-70" aria-live="polite">{note}</div>
           </div>
