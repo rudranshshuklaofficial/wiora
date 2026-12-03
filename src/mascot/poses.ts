@@ -208,11 +208,11 @@ const ACTIONS: Record<AcornAction, (t: number) => Partial<Pose>> = {
     // 6 seconds: a burst of typing, a pause to think, another burst, then Enter.
     const f = t % 60;
     const base = { feet: "none" as FeetKind, bodyDy: 0 };
-    // Uneven taps, like real typing: left, right, or a short gap.
+    // Uneven taps, like real typing: left, right, or a short gap. Counted from f so the 6 seconds loop cleanly.
     const taps: ArmPose[] = ["keysL", "keysR", "keysL", "keysRest", "keysR", "keysL", "keysR", "keysR", "keysRest"];
-    const tap = taps[(t * 5 + (t >> 2)) % taps.length]!;
+    const tap = taps[(f * 5 + (f >> 2)) % taps.length]!;
     if (f < 18 || (f >= 28 && f < 42)) {
-      return { ...base, arms: tap, eyeL: "half", eyeR: "half", look: [0, 0], mouth: "flat", extras: [{ kind: "laptop", glow: true }, { kind: "code", t }] };
+      return { ...base, arms: tap, eyeL: "half", eyeR: "half", look: [0, 0], mouth: "flat", extras: [{ kind: "laptop", glow: true }, { kind: "code", t: f }] };
     }
     if (f < 28) {
       // Stops, glances up to think.

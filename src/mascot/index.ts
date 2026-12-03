@@ -28,3 +28,5 @@ export {
   type TopId,
 } from "./looks";
 export { CANVAS, FX, type Color, type Px } from "./pixels";
+export { framePixels, loopFrames, loopLength, renderFrame, runsPath, type Frame, type FrameOptions, type LoopOptions } from "./render";
+export { animatedGif, animatedSvg, download, framePng, framesZip, frameSvg, lottie, spriteSheetPng, zip } from "./export";

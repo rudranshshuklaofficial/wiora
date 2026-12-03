@@ -34,12 +34,15 @@ Use the **Current look** id shown next to the tabs to save a look you like.
 | File | What it holds |
 |---|---|
 | `src/mascot/Acorn.tsx` | The React component. Runs the frame clock, blinks, follows the cursor and draws the SVG. |
+| `src/mascot/render.ts` | Draws one frame as plain data (colour plus pixel runs), finds how long a move takes to loop, and builds a full loop of frames. Used by the component and by downloads. |
+| `src/mascot/export.ts` | Turns frames into files: SVG, animated SVG, PNG, sprite sheet, GIF, Lottie JSON and a zip of SVG frames. No extra packages. |
 | `src/mascot/looks.ts` | Looks: skins (colours), body shapes, toppers, patterns, look ids, random looks, and building the body. |
 | `src/mascot/poses.ts` | Moods and moves: what the face and body do on each frame. |
 | `src/mascot/pixels.ts` | The pixel parts: effect colours, eyes, mouths, feet, arms and effects (Z's, hearts, laptop...). |
 | `src/mascot/index.ts` | Everything you import from outside. |
-| `src/mascot/mascot.test.ts` | Tests. |
+| `src/mascot/mascot.test.ts`, `src/mascot/export.test.ts` | Tests. |
 | `src/gallery/Gallery.tsx` | The demo page. |
+| `src/gallery/ExportPanel.tsx` | The download panel: hold a pose, step frames, pick a format. |
 
 The mascot needs only `react` and `motion`; `motion` is used for `useReducedMotion`. Tailwind is used by the demo page only.
 
@@ -65,6 +68,7 @@ import { Acorn, parseLookId } from "./mascot";
 | `interactive` | `boolean` | `true` | Click to jump. In `idle`, the eyes follow the cursor left and right. |
 | `facing` | `"left" \| "right"` | `"right"` | Mirror it, for example when walking left. |
 | `className` | `string` | | Passed to the `<svg>`. |
+| `frame` | `number` | | Hold this frame of the move (10 a second, counted from the start). Stops the clock, random blinks, cursor follow and click to jump. |
 
 ### Built-in behaviour
 
@@ -241,12 +245,51 @@ Every pixel has a one-letter colour key.
 
 A move can change the face. For example, `ponder` sets its own mouth and `typing` lowers the lids. Anything a move leaves alone comes from the mood.
 
+## Download it
+
+On the demo page, every card has a **Download** button (it shows on hover), and so do the header and the Build a look preview. It opens a panel where you can:
+
+- **Hold a pose:** press **Hold this pose** (or Space), then step with the arrow buttons, the arrow keys or the slider. Every "This frame" download uses the held frame.
+- Change the mood, move and facing, and turn the loop blink on or off.
+- Pick a size for PNG and GIF: 4x to 64x of the 26 x 22 grid (16x is 416 x 352 px).
+
+| Format | What it is | Use it for |
+|---|---|---|
+| SVG (this frame) | Vector. One `<path>` per colour, `shape-rendering="crispEdges"`, `viewBox="0 0 26 22"`. Width and height are set by the size you pick, but it stays sharp at any size. | Figma, design files, icons, print. |
+| Copy SVG | The same SVG on the clipboard. | Paste straight into Figma as editable vector layers. |
+| PNG (this frame) | Transparent PNG at the picked size, no smoothing. | Anywhere that needs a bitmap. |
+| Lottie JSON | Vector animation. One shape layer per run of the same frame, at 10 fps. | iOS (lottie-ios), Android (lottie-android), React Native, web (lottie-web), and Figma through a Lottie plugin. |
+| GIF | Animated, transparent, loops forever, 10 fps. Size stops at 16x to keep files small. | Figma (GIFs play in prototypes), Slack, docs, email. |
+| Animated SVG | One vector file. Each frame is a group shown at its moment with SVG `<animate>`. | Web pages and apps that show SVG (`<img src>` works). Figma imports only the first frame. |
+| All frames as SVG (zip) | One SVG per frame, numbered, in a folder. | Figma frame by frame or Smart Animate, After Effects, any tool that builds an animation from frames. |
+| Sprite sheet PNG | Every frame in one row, transparent. The file name gives the frame count and size, e.g. `_sheet_60f_416x352.png`. Size drops if the sheet would be too big for a browser. | Games, native apps, CSS `steps()` animation. |
+
+**Loop length.** Each download is one clean loop. The page finds the shortest length after which the mood and move repeat exactly (for example walk 4 s, wave 4 s, typing 6 s), up to 24 seconds. With **Blink once in the loop** on, the loop is made at least 4 seconds long and the eyes close for 2 frames near the end, so it does not look frozen.
+
+**File names** look like `wiora_round-acorn-ink-none_happy_typing_f47.svg`: the look id with dashes, the mood, the move, `_left` if it faces left, and the frame number for stills.
+
+### From code
+
+```ts
+import { DEFAULT_LOOK, loopFrames, renderFrame, frameSvg, animatedGif, lottie, framesZip, download } from "./mascot";
+
+const still = renderFrame(DEFAULT_LOOK, "happy", "wave", 12);          // frame 12, no blink
+download(frameSvg(still, 16), "wave.svg");
+
+const frames = loopFrames(DEFAULT_LOOK, "love", "dance", { facing: "left", blink: true });
+download(animatedGif(frames, 10, 8), "dance.gif");
+download(JSON.stringify(lottie(frames, "dance", 10, 8)), "dance.json", "application/json");
+download(framesZip(frames, "dance"), "dance.zip");
+```
+
+`frameSvg`, `animatedSvg`, `animatedGif`, `lottie` and `framesZip` work in Node too (no DOM). `framePng`, `spriteSheetPng` and `download` need a browser.
+
 ## How it is drawn
 
 - **Canvas:** 26 × 22 pixels. The character sits at offset (5, 8), so effects like clouds and Z's have room around it. In the code, a character pixel `(x, y)` lands at canvas `(x + 5, y + 8)`.
 - **Character grid:** the body fills x 0 to 15. The head line is row 5. The eyes are on rows 7 and 8, at x 4 and x 10. The mouth is on rows 9 and 10, at x 6 to 9. The feet are on row 12. Toppers use rows 4 and up, and negative rows go higher. Drop's tip starts at row 2.
 - **Layers, back to front:** outline, body and topper, feet, eyes, mouth, arms, effects. If two layers set the same pixel, the later one wins.
-- **Output:** one `<path>` per colour, with `shape-rendering="crispEdges"`, so a frame is only a few SVG elements. Pixels outside the canvas are cropped; the Peek move uses this to hide below the edge.
+- **Output:** `render.ts` keeps the top pixel per cell, groups by colour and merges each row into runs. Each colour is one `<path>` of rectangles, with `shape-rendering="crispEdges"`, so a frame is only a few SVG elements. Pixels outside the canvas are cropped; the Peek move uses this to hide below the edge.
 - **Timing:** a frame counter `t` goes up 10 times a second. Each mood and move is a function of `t` that returns pose parts.
 
 ## How to change it

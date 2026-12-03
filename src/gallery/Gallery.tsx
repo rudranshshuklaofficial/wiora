@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Acorn } from "../mascot/Acorn";
+import { ExportPanel, type ExportTarget } from "./ExportPanel";
 import { ACORN_ACTIONS, ACORN_MOODS, type AcornAction, type AcornMood } from "../mascot/poses";
 import {
   DEFAULT_LOOK,
@@ -60,6 +61,7 @@ function Card({
   onPick,
   picked,
   small,
+  onExport,
 }: {
   title: string;
   hint?: string;
@@ -68,21 +70,36 @@ function Card({
   onPick?: () => void;
   picked?: boolean;
   small?: boolean;
+  onExport?: () => void;
 }) {
   const Tag = onPick ? "button" : "div";
   return (
-    <Tag
-      onClick={onPick}
-      className={`flex flex-col items-center gap-2 rounded-2xl border ${small ? "p-2" : "p-4"} ${
-        dark ? "border-white/10 bg-white/[0.04]" : "border-black/10 bg-white"
-      } ${picked ? "ring-2 ring-[#3e5aa2]" : ""} ${onPick ? "cursor-pointer hover:border-[#3e5aa2]/50" : ""}`}
-    >
-      <div className={`flex ${small ? "h-[100px]" : "h-[150px]"} w-full items-end justify-center overflow-hidden`}>{children}</div>
-      <div className="text-center">
-        <div className={`text-sm font-semibold ${dark ? "text-white" : "text-neutral-900"}`}>{title}</div>
-        {hint && <div className={`text-xs ${dark ? "text-white/55" : "text-black/50"}`}>{hint}</div>}
-      </div>
-    </Tag>
+    <div className="group relative h-full">
+      <Tag
+        onClick={onPick}
+        className={`flex h-full w-full flex-col items-center gap-2 rounded-2xl border ${small ? "p-2" : "p-4"} ${
+          dark ? "border-white/10 bg-white/[0.04]" : "border-black/10 bg-white"
+        } ${picked ? "ring-2 ring-[#3e5aa2]" : ""} ${onPick ? "cursor-pointer hover:border-[#3e5aa2]/50" : ""}`}
+      >
+        <div className={`flex ${small ? "h-[100px]" : "h-[150px]"} w-full items-end justify-center overflow-hidden`}>{children}</div>
+        <div className="text-center">
+          <div className={`text-sm font-semibold ${dark ? "text-white" : "text-neutral-900"}`}>{title}</div>
+          {hint && <div className={`text-xs ${dark ? "text-white/55" : "text-black/50"}`}>{hint}</div>}
+        </div>
+      </Tag>
+      {onExport && (
+        <button
+          onClick={onExport}
+          title="Download"
+          aria-label={`Download ${title}`}
+          className={`absolute right-2 top-2 rounded-md border px-1.5 py-0.5 text-xs opacity-0 transition group-hover:opacity-100 focus:opacity-100 ${
+            dark ? "border-white/20 bg-neutral-900 text-white" : "border-black/15 bg-white text-neutral-900"
+          }`}
+        >
+          {small ? "⤓" : "⤓ Download"}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -167,6 +184,8 @@ export function Gallery() {
   const [seed, setSeed] = useState(1);
   const [shown, setShown] = useState(PAGE);
   const [dark, setDark] = useState(false);
+  const [exporting, setExporting] = useState<ExportTarget | null>(null);
+  const exp = (title: string, l: AcornLook, m: AcornMood, action: AcornAction = "idle") => () => setExporting({ title, look: l, mood: m, action });
   const select = `rounded-lg border px-2 py-1.5 text-sm ${dark ? "border-white/15 bg-neutral-900" : "border-black/15 bg-white"}`;
   const set = (part: Partial<AcornLook>) => setLook((l) => ({ ...l, ...part }));
   const skinIds = tab === "alt" ? ALT_SKIN_IDS : SKIN_IDS;
@@ -199,6 +218,9 @@ export function Gallery() {
                 ))}
               </select>
             </label>
+            <button className="rounded-lg bg-[#3e5aa2] px-3 py-1.5 font-medium text-white hover:bg-[#566ead]" onClick={exp("Current look", look, mood, "wave")}>
+              Download
+            </button>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={dark} onChange={(e) => setDark(e.target.checked)} />
               Dark
@@ -239,7 +261,7 @@ export function Gallery() {
             <Section title="Moves" note={`${ACORN_ACTIONS.length} moves, each with the "${mood}" mood.`}>
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 {ACORN_ACTIONS.map((a) => (
-                  <Card key={a.id} title={a.label} hint={a.hint} dark={dark}>
+                  <Card key={a.id} title={a.label} hint={a.hint} dark={dark} onExport={exp(a.label, look, mood, a.id)}>
                     <Acorn look={look} mood={mood} action={a.id} size={156} />
                   </Card>
                 ))}
@@ -249,7 +271,7 @@ export function Gallery() {
             <Section title="Moods" note={`${ACORN_MOODS.length} moods.`}>
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 {ACORN_MOODS.map((m) => (
-                  <Card key={m.id} title={m.label} dark={dark}>
+                  <Card key={m.id} title={m.label} dark={dark} onExport={exp(m.label, look, m.id)}>
                     <Acorn look={look} mood={m.id} size={156} />
                   </Card>
                 ))}
@@ -259,7 +281,7 @@ export function Gallery() {
             <Section title="Mood and move together" note="Ideas for where the app could use them.">
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 {COMBOS.map((c) => (
-                  <Card key={c.title} title={c.title} hint={`${c.mood} + ${c.action}`} dark={dark}>
+                  <Card key={c.title} title={c.title} hint={`${c.mood} + ${c.action}`} dark={dark} onExport={exp(c.title, look, c.mood, c.action)}>
                     <Acorn look={look} mood={c.mood} action={c.action} size={156} />
                   </Card>
                 ))}
@@ -302,6 +324,9 @@ export function Gallery() {
                     <button className="rounded-lg border border-current/20 px-3 py-1.5 text-sm opacity-70 hover:opacity-100" onClick={() => setLook(home)}>
                       Reset
                     </button>
+                    <button className="rounded-lg border border-current/20 px-3 py-1.5 text-sm opacity-70 hover:opacity-100" onClick={exp("Your look", look, mood, previewAction)}>
+                      Download
+                    </button>
                   </div>
                 </div>
                 <div className="flex flex-col gap-4">
@@ -316,7 +341,7 @@ export function Gallery() {
             <Section title="Shapes" note={`${SHAPE_IDS.length} shapes. Click one to use it.`}>
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-8">
                 {SHAPE_IDS.map((id) => (
-                  <Card key={id} small title={SHAPES[id].label} dark={dark} picked={look.shape === id} onPick={() => set({ shape: id })}>
+                  <Card key={id} small title={SHAPES[id].label} dark={dark} picked={look.shape === id} onPick={() => set({ shape: id })} onExport={exp(SHAPES[id].label, { ...look, shape: id }, mood)}>
                     <Acorn look={{ ...look, shape: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
@@ -326,7 +351,7 @@ export function Gallery() {
             <Section title="On top" note={`${TOP_IDS.length} toppers.`}>
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
                 {TOP_IDS.map((id) => (
-                  <Card key={id} small title={TOPS[id].label} dark={dark} picked={look.top === id} onPick={() => set({ top: id })}>
+                  <Card key={id} small title={TOPS[id].label} dark={dark} picked={look.top === id} onPick={() => set({ top: id })} onExport={exp(TOPS[id].label, { ...look, top: id }, mood)}>
                     <Acorn look={{ ...look, top: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
@@ -336,7 +361,7 @@ export function Gallery() {
             <Section title="Colours" note={tab === "alt" ? `${skinIds.length} warm colour sets.` : `${skinIds.length} colour sets. Ink, Navy, Moss, Berry, Ember and Sky come from the app's own colours.`}>
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-7">
                 {skinIds.map((id) => (
-                  <Card key={id} small title={SKINS[id].label} dark={dark} picked={look.skin === id} onPick={() => set({ skin: id })}>
+                  <Card key={id} small title={SKINS[id].label} dark={dark} picked={look.skin === id} onPick={() => set({ skin: id })} onExport={exp(SKINS[id].label, { ...look, skin: id }, mood)}>
                     <Acorn look={{ ...look, skin: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
@@ -346,7 +371,7 @@ export function Gallery() {
             <Section title="Pattern" note={`${PATTERN_IDS.length} face patterns.`}>
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
                 {PATTERN_IDS.map((id) => (
-                  <Card key={id} small title={PATTERNS[id].label} dark={dark} picked={look.pattern === id} onPick={() => set({ pattern: id })}>
+                  <Card key={id} small title={PATTERNS[id].label} dark={dark} picked={look.pattern === id} onPick={() => set({ pattern: id })} onExport={exp(PATTERNS[id].label, { ...look, pattern: id }, mood)}>
                     <Acorn look={{ ...look, pattern: id }} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
@@ -367,7 +392,7 @@ export function Gallery() {
               </div>
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-8">
                 {mix.map((l, i) => (
-                  <Card key={`${seed}-${i}`} small title={`${SHAPES[l.shape].label} ${TOPS[l.top].label.toLowerCase()}`} hint={SKINS[l.skin].label} dark={dark} picked={same(l)} onPick={() => setLook(l)}>
+                  <Card key={`${seed}-${i}`} small title={`${SHAPES[l.shape].label} ${TOPS[l.top].label.toLowerCase()}`} hint={SKINS[l.skin].label} dark={dark} picked={same(l)} onPick={() => setLook(l)} onExport={exp(`${SHAPES[l.shape].label} ${TOPS[l.top].label.toLowerCase()}`, l, mood)}>
                     <Acorn look={l} mood={mood} size={104} interactive={false} />
                   </Card>
                 ))}
@@ -382,6 +407,7 @@ export function Gallery() {
           </>
         )}
       </div>
+      {exporting && <ExportPanel target={exporting} dark={dark} onClose={() => setExporting(null)} />}
     </div>
   );
 }

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
-import { arms, CANVAS, eyes, extra, feet, mouth, type Color, type Px, SX, SY } from "./pixels";
-import { buildBody, colorOf, DEFAULT_LOOK, outline, SHAPES, SKINS, type AcornLook, type Skin } from "./looks";
-import { pose, type AcornAction, type AcornMood } from "./poses";
+import { CANVAS } from "./pixels";
+import { DEFAULT_LOOK, type AcornLook } from "./looks";
+import { type AcornAction, type AcornMood } from "./poses";
+import { renderFrame, runsPath } from "./render";
 
 export interface AcornProps {
   mood?: AcornMood;
@@ -16,28 +17,14 @@ export interface AcornProps {
   /** Face the other way (for walking left). */
   facing?: "left" | "right";
   className?: string;
+  /** Hold this frame (10 frames a second from the start of the move). Stops the clock and random blinks. */
+  frame?: number;
 }
 
 const FPS = 10;
 
-/** One SVG path per colour, so a frame is a handful of elements, not hundreds of rects. */
-function toPaths(pixels: Px[]) {
-  // Later layers win, so each pixel ends up with exactly one colour.
-  const top = new Map<string, Px>();
-  for (const px of pixels) {
-    const [x, y] = px;
-    if (x < 0 || y < 0 || x >= CANVAS.w || y >= CANVAS.h) continue; // outside the frame is cropped
-    top.set(`${x},${y}`, px);
-  }
-  const byColor = new Map<Color, string[]>();
-  for (const [x, y, c] of top.values()) {
-    (byColor.get(c) ?? byColor.set(c, []).get(c)!).push(`M${x} ${y}h1v1h-1z`);
-  }
-  return [...byColor].map(([c, d]) => ({ c, d: d.join("") }));
-}
-
 /** The pixel acorn. Pure SVG, crisp at any size, 10 frames a second. */
-export function Acorn({ look = DEFAULT_LOOK, mood = "happy", action = "idle", size = 104, interactive = true, facing = "right", className }: AcornProps) {
+export function Acorn({ look = DEFAULT_LOOK, mood = "happy", action = "idle", size = 104, interactive = true, facing = "right", className, frame: held }: AcornProps) {
   const reduced = !!useReducedMotion();
   const [t, setT] = useState(0);
   const [blinking, setBlinking] = useState(false);
@@ -45,15 +32,17 @@ export function Acorn({ look = DEFAULT_LOOK, mood = "happy", action = "idle", si
   const [bounce, setBounce] = useState<number | null>(null);
   const ref = useRef<SVGSVGElement>(null);
 
+  const holding = held !== undefined;
   // The frame clock. Reduced motion holds still but keeps blinking.
   useEffect(() => {
-    if (reduced) return;
+    if (reduced || holding) return;
     const id = setInterval(() => setT((n) => n + 1), 1000 / FPS);
     return () => clearInterval(id);
-  }, [reduced]);
+  }, [reduced, holding]);
 
   // Random blink every 2.5 to 5 seconds.
   useEffect(() => {
+    if (holding) return;
     let timer: ReturnType<typeof setTimeout>;
     const next = () => {
       timer = setTimeout(() => {
@@ -66,11 +55,11 @@ export function Acorn({ look = DEFAULT_LOOK, mood = "happy", action = "idle", si
     };
     next();
     return () => clearTimeout(timer);
-  }, []);
+  }, [holding]);
 
   // Eyes follow the cursor left and right.
   useEffect(() => {
-    if (!interactive || reduced) return;
+    if (!interactive || reduced || holding) return;
     const move = (e: PointerEvent) => {
       const r = ref.current?.getBoundingClientRect();
       if (!r) return;
@@ -79,32 +68,16 @@ export function Acorn({ look = DEFAULT_LOOK, mood = "happy", action = "idle", si
     };
     window.addEventListener("pointermove", move);
     return () => window.removeEventListener("pointermove", move);
-  }, [interactive, reduced]);
+  }, [interactive, reduced, holding]);
 
   // A click plays one jump on top of whatever it is doing.
-  const playing = bounce !== null && t - bounce < 14 ? "jump" : null;
-  const frame = playing ? t - bounce! : t;
-  const p = pose(mood, playing ?? action, frame, blinking, facing === "left" ? -cursorLook : cursorLook);
-
-  const body = useMemo(() => buildBody(look), [look.shape, look.top, look.skin, look.pattern]); // eslint-disable-line react-hooks/exhaustive-deps
-  const skin: Skin = SKINS[look.skin];
-  const hasFeet = SHAPES[look.shape].feet;
-
-  // Cheap to build (a few hundred pixels), and the frame changes every tick anyway.
-  const paths = (() => {
-    const solid: Px[] = [...body.map(([x, y, c]) => [x, y + p.bodyDy, c] as Px), ...(hasFeet ? feet(p.feet) : [])];
-    const sprite: Px[] = [
-      ...(skin.flat ? [] : outline(solid)),
-      ...solid,
-      ...eyes(p.eyeL, p.eyeR, p.look, frame).map(([x, y, c]) => [x, y + p.bodyDy, c] as Px),
-      ...mouth(p.mouth).map(([x, y, c]) => [x, y + p.bodyDy, c] as Px),
-      ...arms(p.arms).map(([x, y, c]) => [x, y + p.bodyDy, c] as Px),
-      ...p.extras.flatMap(extra),
-    ];
-    // Flip around the sprite's middle, then place it on the canvas.
-    const placed = sprite.map(([x, y, c]) => [(p.flip ? 15 - x : x) + SX + p.dx, y + SY + p.allDy, c] as Px);
-    return toPaths(placed);
-  })();
+  const playing = !holding && bounce !== null && t - bounce < 14 ? "jump" : null;
+  const frame = holding ? held : playing ? t - bounce! : t;
+  const drawn = renderFrame(look, mood, playing ?? action, frame, {
+    blinking: !holding && blinking,
+    facing,
+    cursorLook: holding ? 0 : cursorLook,
+  });
 
   return (
     <svg
@@ -116,11 +89,11 @@ export function Acorn({ look = DEFAULT_LOOK, mood = "happy", action = "idle", si
       shapeRendering="crispEdges"
       role="img"
       aria-label={`Acorn mascot, ${mood}, ${action}`}
-      onClick={() => interactive && !reduced && setBounce(t)}
-      style={{ cursor: interactive ? "pointer" : undefined, transform: facing === "left" ? "scaleX(-1)" : undefined }}
+      onClick={() => interactive && !reduced && !holding && setBounce(t)}
+      style={{ cursor: interactive && !holding ? "pointer" : undefined }}
     >
-      {paths.map(({ c, d }) => (
-        <path key={c} d={d} fill={colorOf(c, skin)} />
+      {drawn.map(({ color, runs }) => (
+        <path key={color} d={runsPath(runs)} fill={color} />
       ))}
     </svg>
   );
